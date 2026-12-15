@@ -14,17 +14,34 @@ st.set_page_config(
     layout="centered",
 )
 
-# ---------- 1. Muat Model MediaPipe (Wajah & Barang) ----------
+# ---------- 1. Unduh & Muat Model AI (Wajah + YOLOv8s Barang) ----------
 FACE_MODEL_PATH = "face_landmarker.task"
 FACE_MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
     "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 )
 
-OBJ_MODEL_PATH = "efficientdet_lite0.tflite"
-OBJ_MODEL_URL = (
+YOLO_MODEL_PATH = "yolov8s.onnx"
+YOLO_MODEL_URL = "https://huggingface.co/Kalray/yolov8/resolve/main/yolov8s.onnx"
+
+FALLBACK_OBJ_PATH = "efficientdet_lite2.tflite"
+FALLBACK_OBJ_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
-    "object_detector/efficientdet_lite0/float16/latest/efficientdet_lite0.tflite"
+    "object_detector/efficientdet_lite2/float16/latest/efficientdet_lite2.tflite"
+)
+
+COCO_CLASSES = (
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
+    "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
+    "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
+    "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
+    "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair",
+    "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse",
+    "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
+    "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier",
+    "toothbrush",
 )
 
 
@@ -45,36 +62,40 @@ def muat_detektor_wajah():
         base_options=BaseOptions(model_asset_buffer=model_bytes),
         running_mode=VisionRunningMode.IMAGE,
         num_faces=3,
-        min_face_detection_confidence=0.5,
-        min_face_presence_confidence=0.5,
+        min_face_detection_confidence=0.45,
+        min_face_presence_confidence=0.45,
     )
     return FaceLandmarker.create_from_options(options)
 
 
 @st.cache_resource
 def muat_detektor_barang():
-    if not os.path.exists(OBJ_MODEL_PATH) or os.path.getsize(OBJ_MODEL_PATH) < 1_000_000:
-        urllib.request.urlretrieve(OBJ_MODEL_URL, OBJ_MODEL_PATH)
+    """Memuat YOLOv8s ONNX via OpenCV DNN, dengan fallback otomatis jika gagal."""
+    try:
+        if not os.path.exists(YOLO_MODEL_PATH) or os.path.getsize(YOLO_MODEL_PATH) < 10_000_000:
+            urllib.request.urlretrieve(YOLO_MODEL_URL, YOLO_MODEL_PATH)
+        net = cv2.dnn.readNetFromONNX(YOLO_MODEL_PATH)
+        return ("yolo", net)
+    except Exception:
+        if not os.path.exists(FALLBACK_OBJ_PATH) or os.path.getsize(FALLBACK_OBJ_PATH) < 1_000_000:
+            urllib.request.urlretrieve(FALLBACK_OBJ_URL, FALLBACK_OBJ_PATH)
+        with open(FALLBACK_OBJ_PATH, "rb") as f:
+            model_bytes = f.read()
+        BaseOptions = mp.tasks.BaseOptions
+        ObjectDetector = mp.tasks.vision.ObjectDetector
+        ObjectDetectorOptions = mp.tasks.vision.ObjectDetectorOptions
+        VisionRunningMode = mp.tasks.vision.RunningMode
+        options = ObjectDetectorOptions(
+            base_options=BaseOptions(model_asset_buffer=model_bytes),
+            running_mode=VisionRunningMode.IMAGE,
+            score_threshold=0.22,
+            max_results=6,
+            category_denylist=["person"],
+        )
+        return ("mediapipe", ObjectDetector.create_from_options(options))
 
-    with open(OBJ_MODEL_PATH, "rb") as f:
-        model_bytes = f.read()
 
-    BaseOptions = mp.tasks.BaseOptions
-    ObjectDetector = mp.tasks.vision.ObjectDetector
-    ObjectDetectorOptions = mp.tasks.vision.ObjectDetectorOptions
-    VisionRunningMode = mp.tasks.vision.RunningMode
-
-    options = ObjectDetectorOptions(
-        base_options=BaseOptions(model_asset_buffer=model_bytes),
-        running_mode=VisionRunningMode.IMAGE,
-        score_threshold=0.38,
-        max_results=5,
-        category_denylist=["person"],  # fokus mendeteksi benda, bukan orangnya
-    )
-    return ObjectDetector.create_from_options(options)
-
-
-# ---------- 2. Pemetaan Barang ke 3 Kategori Tugas ----------
+# ---------- 2. Pemetaan Barang & Pengenalan Cermin / Kalkulator ----------
 KAMUS_BARANG = {
     # Perlengkapan di Rumah
     "chair": ("Kursi", "Perlengkapan di Rumah", (255, 175, 65)),
@@ -100,6 +121,7 @@ KAMUS_BARANG = {
     "hair drier": ("Pengering Rambut", "Perlengkapan di Rumah", (255, 175, 65)),
     "teddy bear": ("Boneka", "Perlengkapan di Rumah", (255, 175, 65)),
     "remote": ("Remot TV", "Perlengkapan di Rumah", (255, 175, 65)),
+    "cermin": ("Cermin", "Perlengkapan di Tas", (85, 215, 115)),
     # Perlengkapan di Tas
     "backpack": ("Tas Ransel", "Perlengkapan di Tas", (85, 215, 115)),
     "handbag": ("Tas Tangan", "Perlengkapan di Tas", (85, 215, 115)),
@@ -114,32 +136,200 @@ KAMUS_BARANG = {
     "mouse": ("Mouse Komputer", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
     "keyboard": ("Keyboard", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
     "scissors": ("Gunting", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    "kalkulator": ("Kalkulator", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
 }
 
 
-def klasifikasi_dan_gambar_barang(frame, detections):
+def tingkatkan_kontras(bgr):
+    """Meningkatkan kontras lokal (CLAHE) agar keyboard & buku kecil lebih jelas."""
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    l_eq = clahe.apply(l)
+    return cv2.cvtColor(cv2.merge((l_eq, a, b)), cv2.COLOR_LAB2BGR)
+
+
+def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
+    """Menjalankan YOLOv8s dengan letterbox padding agar bentuk benda tidak gepeng."""
+    orig_h, orig_w = gambar_bgr.shape[:2]
+    target = 640
+    scale = min(target / orig_w, target / orig_h)
+    new_w, new_h = int(round(orig_w * scale)), int(round(orig_h * scale))
+    pad_x = (target - new_w) // 2
+    pad_y = (target - new_h) // 2
+
+    resized = cv2.resize(gambar_bgr, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    canvas = np.full((target, target, 3), 114, dtype=np.uint8)
+    canvas[pad_y : pad_y + new_h, pad_x : pad_x + new_w] = resized
+
+    blob = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0, (target, target), swapRB=True, crop=False)
+    net.setInput(blob)
+    preds = net.forward()[0]
+
+    if preds.shape[0] == 84 and preds.shape[1] > 84:
+        preds = preds.T
+
+    scores_matrix = preds[:, 4:]
+    class_ids = np.argmax(scores_matrix, axis=1)
+    max_scores = scores_matrix[np.arange(len(preds)), class_ids]
+
+    mask = (max_scores >= conf_thresh) & (class_ids != 0)  # abaikan kelas 'person' (id 0)
+    preds_f = preds[mask]
+    class_ids_f = class_ids[mask]
+    scores_f = max_scores[mask]
+
+    if len(preds_f) == 0:
+        return []
+
+    boxes_xywh = []
+    boxes_xyxy = []
+    for row in preds_f:
+        cx, cy, bw, bh = row[:4]
+        x1 = (cx - bw * 0.5 - pad_x) / scale
+        y1 = (cy - bh * 0.5 - pad_y) / scale
+        x2 = (cx + bw * 0.5 - pad_x) / scale
+        y2 = (cy + bh * 0.5 - pad_y) / scale
+
+        x1 = max(0, min(orig_w - 1, int(round(x1))))
+        y1 = max(0, min(orig_h - 1, int(round(y1))))
+        x2 = max(x1 + 1, min(orig_w, int(round(x2))))
+        y2 = max(y1 + 1, min(orig_h, int(round(y2))))
+
+        boxes_xywh.append([x1, y1, x2 - x1, y2 - y1])
+        boxes_xyxy.append((x1, y1, x2, y2))
+
+    idxs = cv2.dnn.NMSBoxes(boxes_xywh, scores_f.tolist(), conf_thresh, 0.45)
+    if len(idxs) == 0:
+        return []
+
+    hasil = []
+    for i in np.array(idxs).flatten():
+        hasil.append({
+            "label_en": COCO_CLASSES[int(class_ids_f[i])],
+            "skor": float(scores_f[i]),
+            "bbox": boxes_xyxy[int(i)],
+        })
+    return hasil
+
+
+def hitung_tombol_grid(roi_bgr):
+    """Menghitung banyaknya kontur tombol kecil pada benda (ciri khas kalkulator)."""
+    h, w = roi_bgr.shape[:2]
+    if h < 40 or w < 30:
+        return 0
+    area_roi = float(h * w)
+    gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (3, 3), 0)
+    thresh = cv2.adaptiveThreshold(
+        blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 4
+    )
+    contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    tombol = 0
+    for cnt in contours:
+        area = cv2.contourArea(cnt)
+        if area_roi * 0.003 <= area <= area_roi * 0.045:
+            _, _, cw, ch = cv2.boundingRect(cnt)
+            if ch > 0 and 0.45 <= (cw / float(ch)) <= 2.3:
+                tombol += 1
+    return tombol
+
+
+def analisis_khusus_benda(frame, det, face_detector):
+    """Membedakan Cermin dan Kalkulator jika model membacanya sebagai cell phone/remote."""
+    label_en = det["label_en"]
+    x1, y1, x2, y2 = det["bbox"]
+
+    if label_en not in ("cell phone", "remote"):
+        return label_en
+
+    h, w = frame.shape[:2]
+    pad_x = int((x2 - x1) * 0.15)
+    pad_y = int((y2 - y1) * 0.15)
+    cx1, cy1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
+    cx2, cy2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
+    roi = frame[cy1:cy2, cx1:cx2]
+
+    if roi.size == 0:
+        return label_en
+
+    # 1. Cek pantulan wajah di dalam benda -> Cermin
+    try:
+        rgb_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
+        mp_roi = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_roi)
+        hasil_wajah = face_detector.detect(mp_roi)
+        if hasil_wajah.face_landmarks:
+            return "cermin"
+    except Exception:
+        pass
+
+    # 2. Cek susunan tombol grid rapat -> Kalkulator
+    if hitung_tombol_grid(roi) >= 11:
+        return "kalkulator"
+
+    # 3. Cek permukaan kaca cerah halus (pantulan langit-langit/lampu pada cermin)
+    roi_dalam = frame[y1:y2, x1:x2]
+    if roi_dalam.size > 0:
+        hsv = cv2.cvtColor(roi_dalam, cv2.COLOR_BGR2HSV)
+        mean_v = float(np.mean(hsv[:, :, 2]))
+        edges = cv2.Canny(cv2.cvtColor(roi_dalam, cv2.COLOR_BGR2GRAY), 60, 150)
+        edge_density = float(np.mean(edges > 0))
+        if mean_v > 170 and edge_density < 0.055:
+            return "cermin"
+
+    return label_en
+
+
+def deteksi_semua_barang(frame, detector_info, face_detector):
+    """Deteksi multi-tahap (kontras tinggi + crop tengah untuk benda kecil)."""
+    tipe, model = detector_info
+    frame_tajam = tingkatkan_kontras(frame)
+    h, w = frame.shape[:2]
+
+    if tipe == "yolo":
+        dets = jalankan_yolo_sekali(model, frame_tajam, conf_thresh=0.22)
+        # Tahap 2: jika belum ketemu, zoom bagian tengah 65% agar buku kecil/kalkulator terbaca
+        if not dets:
+            x_off, y_off = int(w * 0.175), int(h * 0.175)
+            crop = frame_tajam[y_off : h - y_off, x_off : w - x_off]
+            dets_crop = jalankan_yolo_sekali(model, crop, conf_thresh=0.18)
+            for d in dets_crop:
+                bx1, by1, bx2, by2 = d["bbox"]
+                d["bbox"] = (bx1 + x_off, by1 + y_off, bx2 + x_off, by2 + y_off)
+            dets = dets_crop
+    else:
+        rgb = cv2.cvtColor(frame_tajam, cv2.COLOR_BGR2RGB)
+        mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        res = model.detect(mp_img)
+        dets = []
+        for d in res.detections:
+            bb = d.bounding_box
+            dets.append({
+                "label_en": d.categories[0].category_name.lower(),
+                "skor": float(d.categories[0].score),
+                "bbox": (
+                    max(0, int(bb.origin_x)),
+                    max(0, int(bb.origin_y)),
+                    min(w, int(bb.origin_x + bb.width)),
+                    min(h, int(bb.origin_y + bb.height)),
+                ),
+            })
+
     daftar_suara = []
     ringkasan = []
 
-    for det in detections:
-        kat_en = det.categories[0].category_name.lower()
-        skor = det.categories[0].score
-        bbox = det.bounding_box
+    for det in dets:
+        kat_final = analisis_khusus_benda(frame, det, face_detector)
+        skor = det["skor"]
+        x1, y1, x2, y2 = det["bbox"]
 
-        if kat_en in KAMUS_BARANG:
-            nama_id, lokasi, warna = KAMUS_BARANG[kat_en]
+        if kat_final in KAMUS_BARANG:
+            nama_id, lokasi, warna = KAMUS_BARANG[kat_final]
         else:
-            nama_id = kat_en.title()
+            nama_id = kat_final.title()
             lokasi = "Barang Umum"
             warna = (0, 215, 255)
 
-        x1 = max(0, int(bbox.origin_x))
-        y1 = max(0, int(bbox.origin_y))
-        x2 = min(frame.shape[1], int(bbox.origin_x + bbox.width))
-        y2 = min(frame.shape[0], int(bbox.origin_y + bbox.height))
-
         cv2.rectangle(frame, (x1, y1), (x2, y2), warna, 3)
-
         label = f"{nama_id} - {lokasi} ({skor * 100:.0f}%)"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
         y_label = max(th + 14, y1)
@@ -371,8 +561,9 @@ if is_mode_wajah:
     )
 else:
     st.caption(
-        "Pindai sampel barang secara terpisah: **Perlengkapan di Rumah** (cangkir, kursi, jam, remot), "
-        "**Perlengkapan di Tas** (botol minum, HP, tas, payung), atau **Perlengkapan di Kelas/Kampus** (buku, laptop, mouse, gunting)."
+        "Pindai sampel barang secara terpisah (beri jarak ~30–40 cm agar tepi benda terlihat utuh): "
+        "**Rumah** (cangkir/gelas, jam, kursi, remot), **Tas** (botol minum, HP, tas, cermin), "
+        "atau **Kelas/Kampus** (buku, keyboard, kalkulator, laptop, mouse, gunting)."
     )
 
 tab_kamera, tab_galeri = st.tabs(["📸 Scan Kamera Langsung", "🖼️ Unggah dari Galeri"])
@@ -380,7 +571,7 @@ tab_kamera, tab_galeri = st.tabs(["📸 Scan Kamera Langsung", "🖼️ Unggah d
 sumber_gambar = None
 with tab_kamera:
     foto_kamera = st.camera_input(
-        "Arahkan kamera ke objek/wajah dengan cahaya terang, lalu ambil foto",
+        "Arahkan kamera ke wajah atau benda dengan jarak ~30–40 cm, lalu ambil foto",
         key=f"cam_{is_mode_wajah}",
     )
     if foto_kamera is not None:
@@ -402,12 +593,12 @@ if sumber_gambar is not None:
     if frame is None:
         st.error("Gambar tidak dapat dibaca. Coba gunakan file foto lain.")
     else:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        face_detector = muat_detektor_wajah()
 
         if is_mode_wajah:
-            detector = muat_detektor_wajah()
-            hasil = detector.detect(mp_image)
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            hasil = face_detector.detect(mp_image)
 
             if not hasil.face_landmarks:
                 st.warning("Wajah tidak terdeteksi. Pastikan wajah menghadap depan dan cukup cahaya.")
@@ -452,18 +643,18 @@ if sumber_gambar is not None:
 
         else:
             detector_barang = muat_detektor_barang()
-            hasil_barang = detector_barang.detect(mp_image)
+            daftar_suara, ringkasan = deteksi_semua_barang(
+                frame, detector_barang, face_detector
+            )
 
-            if not hasil_barang.detections:
+            if not ringkasan:
                 st.warning(
-                    "Barang belum terdeteksi. Dekatkan barang ke kamera dengan latar polos dan cahaya cukup."
+                    "Barang belum terdeteksi. Mundurkan benda sekitar 30–40 cm agar bentuk utuhnya "
+                    "terlihat jelas dengan latar yang kontras."
                 )
                 pemutar_suara_browser("Barang tidak terdeteksi")
-                st.image(rgb, use_container_width=True)
+                st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), use_container_width=True)
             else:
-                daftar_suara, ringkasan = klasifikasi_dan_gambar_barang(
-                    frame, hasil_barang.detections
-                )
                 kalimat_suara = ". ".join(dict.fromkeys(daftar_suara))
                 st.success(f"Hasil Deteksi Barang: **{kalimat_suara}**")
                 pemutar_suara_browser(kalimat_suara)
