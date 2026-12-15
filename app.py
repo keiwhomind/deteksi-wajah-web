@@ -9,25 +9,31 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 st.set_page_config(
-    page_title="Deteksi Kategori Usia Wajah",
+    page_title="Prototipe Deteksi Wajah & Barang",
     page_icon="📷",
     layout="centered",
 )
 
-# ---------- 1. Muat model 478 titik wajah MediaPipe (di-cache agar cepat) ----------
-MODEL_PATH = "face_landmarker.task"
-MODEL_URL = (
+# ---------- 1. Muat Model MediaPipe (Wajah & Barang) ----------
+FACE_MODEL_PATH = "face_landmarker.task"
+FACE_MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
     "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+)
+
+OBJ_MODEL_PATH = "efficientdet_lite0.tflite"
+OBJ_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "object_detector/efficientdet_lite0/float16/latest/efficientdet_lite0.tflite"
 )
 
 
 @st.cache_resource
 def muat_detektor_wajah():
-    if not os.path.exists(MODEL_PATH) or os.path.getsize(MODEL_PATH) < 1_000_000:
-        urllib.request.urlretrieve(MODEL_URL, MODEL_PATH)
+    if not os.path.exists(FACE_MODEL_PATH) or os.path.getsize(FACE_MODEL_PATH) < 1_000_000:
+        urllib.request.urlretrieve(FACE_MODEL_URL, FACE_MODEL_PATH)
 
-    with open(MODEL_PATH, "rb") as f:
+    with open(FACE_MODEL_PATH, "rb") as f:
         model_bytes = f.read()
 
     BaseOptions = mp.tasks.BaseOptions
@@ -45,7 +51,118 @@ def muat_detektor_wajah():
     return FaceLandmarker.create_from_options(options)
 
 
-# ---------- 2. Fungsi ekstraksi fitur & klasifikasi 5 kategori usia ----------
+@st.cache_resource
+def muat_detektor_barang():
+    if not os.path.exists(OBJ_MODEL_PATH) or os.path.getsize(OBJ_MODEL_PATH) < 1_000_000:
+        urllib.request.urlretrieve(OBJ_MODEL_URL, OBJ_MODEL_PATH)
+
+    with open(OBJ_MODEL_PATH, "rb") as f:
+        model_bytes = f.read()
+
+    BaseOptions = mp.tasks.BaseOptions
+    ObjectDetector = mp.tasks.vision.ObjectDetector
+    ObjectDetectorOptions = mp.tasks.vision.ObjectDetectorOptions
+    VisionRunningMode = mp.tasks.vision.RunningMode
+
+    options = ObjectDetectorOptions(
+        base_options=BaseOptions(model_asset_buffer=model_bytes),
+        running_mode=VisionRunningMode.IMAGE,
+        score_threshold=0.38,
+        max_results=5,
+        category_denylist=["person"],  # fokus mendeteksi benda, bukan orangnya
+    )
+    return ObjectDetector.create_from_options(options)
+
+
+# ---------- 2. Pemetaan Barang ke 3 Kategori Tugas ----------
+KAMUS_BARANG = {
+    # Perlengkapan di Rumah
+    "chair": ("Kursi", "Perlengkapan di Rumah", (255, 175, 65)),
+    "couch": ("Sofa", "Perlengkapan di Rumah", (255, 175, 65)),
+    "bed": ("Tempat Tidur", "Perlengkapan di Rumah", (255, 175, 65)),
+    "dining table": ("Meja Makan", "Perlengkapan di Rumah", (255, 175, 65)),
+    "tv": ("Televisi", "Perlengkapan di Rumah", (255, 175, 65)),
+    "refrigerator": ("Kulkas", "Perlengkapan di Rumah", (255, 175, 65)),
+    "microwave": ("Microwave", "Perlengkapan di Rumah", (255, 175, 65)),
+    "oven": ("Oven", "Perlengkapan di Rumah", (255, 175, 65)),
+    "toaster": ("Pemanggang Roti", "Perlengkapan di Rumah", (255, 175, 65)),
+    "sink": ("Wastafel", "Perlengkapan di Rumah", (255, 175, 65)),
+    "clock": ("Jam Dinding", "Perlengkapan di Rumah", (255, 175, 65)),
+    "vase": ("Vas Bunga", "Perlengkapan di Rumah", (255, 175, 65)),
+    "potted plant": ("Tanaman Hias", "Perlengkapan di Rumah", (255, 175, 65)),
+    "cup": ("Cangkir / Gelas", "Perlengkapan di Rumah", (255, 175, 65)),
+    "wine glass": ("Gelas Kaca", "Perlengkapan di Rumah", (255, 175, 65)),
+    "bowl": ("Mangkuk", "Perlengkapan di Rumah", (255, 175, 65)),
+    "fork": ("Garpu", "Perlengkapan di Rumah", (255, 175, 65)),
+    "knife": ("Pisau", "Perlengkapan di Rumah", (255, 175, 65)),
+    "spoon": ("Sendok", "Perlengkapan di Rumah", (255, 175, 65)),
+    "toothbrush": ("Sikat Gigi", "Perlengkapan di Rumah", (255, 175, 65)),
+    "hair drier": ("Pengering Rambut", "Perlengkapan di Rumah", (255, 175, 65)),
+    "teddy bear": ("Boneka", "Perlengkapan di Rumah", (255, 175, 65)),
+    "remote": ("Remot TV", "Perlengkapan di Rumah", (255, 175, 65)),
+    # Perlengkapan di Tas
+    "backpack": ("Tas Ransel", "Perlengkapan di Tas", (85, 215, 115)),
+    "handbag": ("Tas Tangan", "Perlengkapan di Tas", (85, 215, 115)),
+    "suitcase": ("Koper", "Perlengkapan di Tas", (85, 215, 115)),
+    "bottle": ("Botol Minum", "Perlengkapan di Tas", (85, 215, 115)),
+    "cell phone": ("Handphone", "Perlengkapan di Tas", (85, 215, 115)),
+    "umbrella": ("Payung", "Perlengkapan di Tas", (85, 215, 115)),
+    "tie": ("Dasi", "Perlengkapan di Tas", (85, 215, 115)),
+    # Perlengkapan di Kelas / Kampus
+    "laptop": ("Laptop", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    "book": ("Buku", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    "mouse": ("Mouse Komputer", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    "keyboard": ("Keyboard", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    "scissors": ("Gunting", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+}
+
+
+def klasifikasi_dan_gambar_barang(frame, detections):
+    daftar_suara = []
+    ringkasan = []
+
+    for det in detections:
+        kat_en = det.categories[0].category_name.lower()
+        skor = det.categories[0].score
+        bbox = det.bounding_box
+
+        if kat_en in KAMUS_BARANG:
+            nama_id, lokasi, warna = KAMUS_BARANG[kat_en]
+        else:
+            nama_id = kat_en.title()
+            lokasi = "Barang Umum"
+            warna = (0, 215, 255)
+
+        x1 = max(0, int(bbox.origin_x))
+        y1 = max(0, int(bbox.origin_y))
+        x2 = min(frame.shape[1], int(bbox.origin_x + bbox.width))
+        y2 = min(frame.shape[0], int(bbox.origin_y + bbox.height))
+
+        cv2.rectangle(frame, (x1, y1), (x2, y2), warna, 3)
+
+        label = f"{nama_id} - {lokasi} ({skor * 100:.0f}%)"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
+        y_label = max(th + 14, y1)
+        cv2.rectangle(frame, (x1, y_label - th - 12), (x1 + tw + 14, y_label), warna, -1)
+        cv2.putText(
+            frame,
+            label,
+            (x1 + 7, y_label - 6),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (20, 20, 20),
+            2,
+            cv2.LINE_AA,
+        )
+
+        lokasi_suara = lokasi.replace("/", " atau ").lower()
+        daftar_suara.append(f"Ini {lokasi_suara}, {nama_id}")
+        ringkasan.append((nama_id, lokasi, skor))
+
+    return daftar_suara, ringkasan
+
+
+# ---------- 3. Fungsi Ekstraksi Fitur & Klasifikasi 5 Kategori Usia Wajah ----------
 def hitung_tekstur_kulit(gray, cx, cy, ukuran_roi):
     h, w = gray.shape
     r = max(8, int(ukuran_roi))
@@ -176,7 +293,7 @@ def klasifikasi_usia_wajah(fitur):
     }
 
 
-def gambar_hasil_analisis(frame, fitur, hasil_kelas):
+def gambar_hasil_wajah(frame, fitur, hasil_kelas):
     x1, y1, x2, y2 = fitur["bbox"]
     warna = hasil_kelas["warna"]
     kategori = hasil_kelas["kategori"]
@@ -204,7 +321,7 @@ def gambar_hasil_analisis(frame, fitur, hasil_kelas):
     )
 
 
-# ---------- 3. Pemutar suara langsung di browser pengguna (HP / Laptop) ----------
+# ---------- 4. Pemutar Suara Otomatis di Browser Pengguna ----------
 def pemutar_suara_browser(kalimat):
     teks_js = json.dumps(kalimat)
     html_code = f"""
@@ -233,25 +350,47 @@ def pemutar_suara_browser(kalimat):
     components.html(html_code, height=52)
 
 
-# ---------- 4. Antarmuka Web ----------
-st.title("📷 Deteksi Kategori Usia Wajah")
-st.write(
-    "Pindai wajah dari jarak jauh menggunakan kamera HP/laptop atau unggah foto dari galeri "
-    "untuk mengenali kategori **Bayi/Balita**, **Anak-anak**, **Remaja**, **Dewasa**, atau **Orang Tua**."
+# ---------- 5. Antarmuka Utama Web ----------
+st.title("📷 Prototipe Deteksi Wajah & Barang")
+
+mode = st.radio(
+    "Pilih Mode Deteksi:",
+    [
+        "🧑 Deteksi Kategori Usia Wajah (Bayi, Anak, Remaja, Dewasa, Orang Tua)",
+        "🎒 Deteksi Kategori Barang (Rumah, Tas, Kelas/Kampus)",
+    ],
+    horizontal=False,
 )
+
+is_mode_wajah = mode.startswith("🧑")
+
+if is_mode_wajah:
+    st.caption(
+        "Pindai sampel wajah secara terpisah: **Bayi/Balita**, **Anak-anak**, "
+        "**Remaja**, **Dewasa**, atau **Orang Tua**."
+    )
+else:
+    st.caption(
+        "Pindai sampel barang secara terpisah: **Perlengkapan di Rumah** (cangkir, kursi, jam, remot), "
+        "**Perlengkapan di Tas** (botol minum, HP, tas, payung), atau **Perlengkapan di Kelas/Kampus** (buku, laptop, mouse, gunting)."
+    )
 
 tab_kamera, tab_galeri = st.tabs(["📸 Scan Kamera Langsung", "🖼️ Unggah dari Galeri"])
 
 sumber_gambar = None
 with tab_kamera:
-    foto_kamera = st.camera_input("Arahkan wajah menghadap depan, lalu tekan tombol ambil foto")
+    foto_kamera = st.camera_input(
+        "Arahkan kamera ke objek/wajah dengan cahaya terang, lalu ambil foto",
+        key=f"cam_{is_mode_wajah}",
+    )
     if foto_kamera is not None:
         sumber_gambar = foto_kamera
 
 with tab_galeri:
     foto_upload = st.file_uploader(
-        "Pilih foto wajah (format JPG, JPEG, PNG, atau WEBP)",
+        "Pilih foto nyata dari galeri (JPG, JPEG, PNG, atau WEBP)",
         type=["jpg", "jpeg", "png", "webp"],
+        key=f"up_{is_mode_wajah}",
     )
     if foto_upload is not None:
         sumber_gambar = foto_upload
@@ -263,51 +402,86 @@ if sumber_gambar is not None:
     if frame is None:
         st.error("Gambar tidak dapat dibaca. Coba gunakan file foto lain.")
     else:
-        detector = muat_detektor_wajah()
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        hasil = detector.detect(mp_image)
 
-        if not hasil.face_landmarks:
-            st.warning(
-                "Wajah tidak terdeteksi. Pastikan wajah menghadap depan dengan pencahayaan yang cukup."
-            )
-            pemutar_suara_browser("Wajah tidak terdeteksi")
-            st.image(rgb, use_container_width=True)
-        else:
-            daftar_suara = []
-            detail_wajah = []
+        if is_mode_wajah:
+            detector = muat_detektor_wajah()
+            hasil = detector.detect(mp_image)
 
-            for idx, lm in enumerate(hasil.face_landmarks, start=1):
-                fitur = ekstrak_fitur_wajah(frame, lm)
-                kelas = klasifikasi_usia_wajah(fitur)
-                gambar_hasil_analisis(frame, fitur, kelas)
+            if not hasil.face_landmarks:
+                st.warning("Wajah tidak terdeteksi. Pastikan wajah menghadap depan dan cukup cahaya.")
+                pemutar_suara_browser("Wajah tidak terdeteksi")
+                st.image(rgb, use_container_width=True)
+            else:
+                daftar_suara = []
+                detail_wajah = []
+                for idx, lm in enumerate(hasil.face_landmarks, start=1):
+                    fitur = ekstrak_fitur_wajah(frame, lm)
+                    kelas = klasifikasi_usia_wajah(fitur)
+                    gambar_hasil_wajah(frame, fitur, kelas)
+                    daftar_suara.append(kelas["suara"])
+                    detail_wajah.append((idx, kelas, fitur))
 
-                daftar_suara.append(kelas["suara"])
-                detail_wajah.append((idx, kelas, fitur))
+                kalimat_suara = ". ".join(dict.fromkeys(daftar_suara))
+                st.success(f"Hasil Deteksi Wajah: **{kalimat_suara}**")
+                pemutar_suara_browser(kalimat_suara)
 
-            kalimat_suara = ". ".join(dict.fromkeys(daftar_suara))
-            st.success(f"Hasil Deteksi: **{kalimat_suara}**")
-            pemutar_suara_browser(kalimat_suara)
-
-            rgb_hasil = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            st.image(rgb_hasil, caption="Hasil Deteksi Fitur Wajah", use_container_width=True)
-
-            # Tampilkan rincian angka fitur wajah untuk bahan laporan tugas
-            for idx, kelas, fitur in detail_wajah:
-                with st.expander(f"Rincian Analisis Fitur — Wajah {idx} ({kelas['kategori']})"):
-                    c1, c2, c3, c4 = st.columns(4)
-                    c1.metric("Rasio Bulat Pipi", f"{fitur['rasio_bulat']:.2f}")
-                    c2.metric("Rasio Dahi", f"{fitur['rasio_dahi']:.2f}")
-                    c3.metric("Rasio Mata", f"{fitur['rasio_mata']:.2f}")
-                    c4.metric("Skor Kerutan", f"{fitur['skor_kerutan']:.2f}")
-
-            # Tombol unduh gambar hasil
-            ok, buf_jpg = cv2.imencode(".jpg", frame)
-            if ok:
-                st.download_button(
-                    label="⬇️ Unduh Foto Hasil Deteksi",
-                    data=buf_jpg.tobytes(),
-                    file_name="hasil_deteksi_wajah.jpg",
-                    mime="image/jpeg",
+                st.image(
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                    caption="Hasil Deteksi Kategori Usia Wajah",
+                    use_container_width=True,
                 )
+
+                for idx, kelas, fitur in detail_wajah:
+                    with st.expander(f"Rincian Fitur — Wajah {idx} ({kelas['kategori']})"):
+                        c1, c2, c3, c4 = st.columns(4)
+                        c1.metric("Rasio Bulat Pipi", f"{fitur['rasio_bulat']:.2f}")
+                        c2.metric("Rasio Dahi", f"{fitur['rasio_dahi']:.2f}")
+                        c3.metric("Rasio Mata", f"{fitur['rasio_mata']:.2f}")
+                        c4.metric("Skor Kerutan", f"{fitur['skor_kerutan']:.2f}")
+
+                ok, buf_jpg = cv2.imencode(".jpg", frame)
+                if ok:
+                    st.download_button(
+                        label="⬇️ Unduh Foto Hasil Deteksi Wajah",
+                        data=buf_jpg.tobytes(),
+                        file_name="hasil_deteksi_wajah.jpg",
+                        mime="image/jpeg",
+                    )
+
+        else:
+            detector_barang = muat_detektor_barang()
+            hasil_barang = detector_barang.detect(mp_image)
+
+            if not hasil_barang.detections:
+                st.warning(
+                    "Barang belum terdeteksi. Dekatkan barang ke kamera dengan latar polos dan cahaya cukup."
+                )
+                pemutar_suara_browser("Barang tidak terdeteksi")
+                st.image(rgb, use_container_width=True)
+            else:
+                daftar_suara, ringkasan = klasifikasi_dan_gambar_barang(
+                    frame, hasil_barang.detections
+                )
+                kalimat_suara = ". ".join(dict.fromkeys(daftar_suara))
+                st.success(f"Hasil Deteksi Barang: **{kalimat_suara}**")
+                pemutar_suara_browser(kalimat_suara)
+
+                st.image(
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                    caption="Hasil Deteksi Kategori Barang",
+                    use_container_width=True,
+                )
+
+                for nama_id, lokasi, skor in ringkasan:
+                    st.info(f"**{nama_id}** → Kategori: **{lokasi}** (Keyakinan: {skor * 100:.0f}%)")
+
+                ok, buf_jpg = cv2.imencode(".jpg", frame)
+                if ok:
+                    st.download_button(
+                        label="⬇️ Unduh Foto Hasil Deteksi Barang",
+                        data=buf_jpg.tobytes(),
+                        file_name="hasil_deteksi_barang.jpg",
+                        mime="image/jpeg",
+                    )
