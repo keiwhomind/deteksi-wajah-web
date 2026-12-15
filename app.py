@@ -70,7 +70,6 @@ def muat_detektor_wajah():
 
 @st.cache_resource
 def muat_detektor_barang():
-    """Memuat YOLOv8s ONNX via OpenCV DNN, dengan fallback otomatis jika gagal."""
     try:
         if not os.path.exists(YOLO_MODEL_PATH) or os.path.getsize(YOLO_MODEL_PATH) < 10_000_000:
             urllib.request.urlretrieve(YOLO_MODEL_URL, YOLO_MODEL_PATH)
@@ -97,7 +96,6 @@ def muat_detektor_barang():
 
 # ---------- 2. Pemetaan Barang & Pengenalan Cermin / Kalkulator ----------
 KAMUS_BARANG = {
-    # Perlengkapan di Rumah
     "chair": ("Kursi", "Perlengkapan di Rumah", (255, 175, 65)),
     "couch": ("Sofa", "Perlengkapan di Rumah", (255, 175, 65)),
     "bed": ("Tempat Tidur", "Perlengkapan di Rumah", (255, 175, 65)),
@@ -122,7 +120,6 @@ KAMUS_BARANG = {
     "teddy bear": ("Boneka", "Perlengkapan di Rumah", (255, 175, 65)),
     "remote": ("Remot TV", "Perlengkapan di Rumah", (255, 175, 65)),
     "cermin": ("Cermin", "Perlengkapan di Tas", (85, 215, 115)),
-    # Perlengkapan di Tas
     "backpack": ("Tas Ransel", "Perlengkapan di Tas", (85, 215, 115)),
     "handbag": ("Tas Tangan", "Perlengkapan di Tas", (85, 215, 115)),
     "suitcase": ("Koper", "Perlengkapan di Tas", (85, 215, 115)),
@@ -130,7 +127,6 @@ KAMUS_BARANG = {
     "cell phone": ("Handphone", "Perlengkapan di Tas", (85, 215, 115)),
     "umbrella": ("Payung", "Perlengkapan di Tas", (85, 215, 115)),
     "tie": ("Dasi", "Perlengkapan di Tas", (85, 215, 115)),
-    # Perlengkapan di Kelas / Kampus
     "laptop": ("Laptop", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
     "book": ("Buku", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
     "mouse": ("Mouse Komputer", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
@@ -141,7 +137,6 @@ KAMUS_BARANG = {
 
 
 def tingkatkan_kontras(bgr):
-    """Meningkatkan kontras lokal (CLAHE) agar keyboard & buku kecil lebih jelas."""
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
@@ -150,7 +145,6 @@ def tingkatkan_kontras(bgr):
 
 
 def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
-    """Menjalankan YOLOv8s dengan letterbox padding agar bentuk benda tidak gepeng."""
     orig_h, orig_w = gambar_bgr.shape[:2]
     target = 640
     scale = min(target / orig_w, target / orig_h)
@@ -173,7 +167,7 @@ def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
     class_ids = np.argmax(scores_matrix, axis=1)
     max_scores = scores_matrix[np.arange(len(preds)), class_ids]
 
-    mask = (max_scores >= conf_thresh) & (class_ids != 0)  # abaikan kelas 'person' (id 0)
+    mask = (max_scores >= conf_thresh) & (class_ids != 0)
     preds_f = preds[mask]
     class_ids_f = class_ids[mask]
     scores_f = max_scores[mask]
@@ -213,7 +207,6 @@ def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
 
 
 def hitung_tombol_grid(roi_bgr):
-    """Menghitung banyaknya kontur tombol kecil pada benda (ciri khas kalkulator)."""
     h, w = roi_bgr.shape[:2]
     if h < 40 or w < 30:
         return 0
@@ -235,7 +228,6 @@ def hitung_tombol_grid(roi_bgr):
 
 
 def analisis_khusus_benda(frame, det, face_detector):
-    """Membedakan Cermin dan Kalkulator jika model membacanya sebagai cell phone/remote."""
     label_en = det["label_en"]
     x1, y1, x2, y2 = det["bbox"]
 
@@ -252,7 +244,6 @@ def analisis_khusus_benda(frame, det, face_detector):
     if roi.size == 0:
         return label_en
 
-    # 1. Cek pantulan wajah di dalam benda -> Cermin
     try:
         rgb_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
         mp_roi = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_roi)
@@ -262,11 +253,9 @@ def analisis_khusus_benda(frame, det, face_detector):
     except Exception:
         pass
 
-    # 2. Cek susunan tombol grid rapat -> Kalkulator
     if hitung_tombol_grid(roi) >= 11:
         return "kalkulator"
 
-    # 3. Cek permukaan kaca cerah halus (pantulan langit-langit/lampu pada cermin)
     roi_dalam = frame[y1:y2, x1:x2]
     if roi_dalam.size > 0:
         hsv = cv2.cvtColor(roi_dalam, cv2.COLOR_BGR2HSV)
@@ -280,14 +269,12 @@ def analisis_khusus_benda(frame, det, face_detector):
 
 
 def deteksi_semua_barang(frame, detector_info, face_detector):
-    """Deteksi multi-tahap (kontras tinggi + crop tengah untuk benda kecil)."""
     tipe, model = detector_info
     frame_tajam = tingkatkan_kontras(frame)
     h, w = frame.shape[:2]
 
     if tipe == "yolo":
         dets = jalankan_yolo_sekali(model, frame_tajam, conf_thresh=0.22)
-        # Tahap 2: jika belum ketemu, zoom bagian tengah 65% agar buku kecil/kalkulator terbaca
         if not dets:
             x_off, y_off = int(w * 0.175), int(h * 0.175)
             crop = frame_tajam[y_off : h - y_off, x_off : w - x_off]
@@ -353,22 +340,46 @@ def deteksi_semua_barang(frame, detector_info, face_detector):
 
 
 # ---------- 3. Fungsi Ekstraksi Fitur & Klasifikasi 5 Kategori Usia Wajah ----------
-def hitung_tekstur_kulit(gray, cx, cy, ukuran_roi):
+def hitung_kedalaman_kerutan(gray, cx, cy, rx, ry):
     h, w = gray.shape
-    r = max(8, int(ukuran_roi))
-    x1, y1 = max(0, int(cx - r)), max(0, int(cy - r))
-    x2, y2 = min(w, int(cx + r)), min(h, int(cy + r))
+    rx_i = max(8, int(rx))
+    ry_i = max(6, int(ry))
+    x1, y1 = max(0, int(cx - rx_i)), max(0, int(cy - ry_i))
+    x2, y2 = min(w, int(cx + rx_i)), min(h, int(cy + ry_i))
     potongan = gray[y1:y2, x1:x2]
-    if potongan.size < 64:
+    if potongan.size < 48:
         return 0.0
 
-    patch = cv2.resize(potongan, (48, 48)).astype(np.float32)
-    std_lokal = float(np.std(patch))
-    if std_lokal < 1e-3:
+    patch = cv2.resize(potongan, (64, 64)).astype(np.float32)
+    mean_cahaya = max(35.0, float(np.mean(patch)))
+    patch_norm = (patch / mean_cahaya) * 128.0
+
+    halus = cv2.GaussianBlur(patch_norm, (3, 3), 0)
+    gx = cv2.Sobel(halus, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(halus, cv2.CV_32F, 0, 1, ksize=3)
+    gradien = np.sqrt(gx * gx + gy * gy)
+    return float(np.mean(gradien))
+
+
+def hitung_indeks_uban(frame_bgr, p_dahi, lebar_pipi, tinggi_wajah):
+    h, w = frame_bgr.shape[:2]
+    cx = int(p_dahi[0])
+    y_bawah = max(0, int(p_dahi[1] - tinggi_wajah * 0.02))
+    y_atas = max(0, int(p_dahi[1] - tinggi_wajah * 0.24))
+    rx = max(12, int(lebar_pipi * 0.32))
+    x1, x2 = max(0, cx - rx), min(w, cx + rx)
+
+    if y_bawah - y_atas < 8 or x2 - x1 < 12:
         return 0.0
-    patch_norm = (patch - np.mean(patch)) / std_lokal
-    lap = cv2.Laplacian(patch_norm, cv2.CV_32F, ksize=3)
-    return float(np.var(lap))
+
+    roi_rambut = frame_bgr[y_atas:y_bawah, x1:x2]
+    hsv = cv2.cvtColor(roi_rambut, cv2.COLOR_BGR2HSV)
+    sat = hsv[:, :, 1]
+    val = hsv[:, :, 2]
+
+    piksel_uban = (sat < 48) & (val >= 105) & (val <= 238)
+    proporsi = float(np.mean(piksel_uban))
+    return float(np.clip((proporsi - 0.15) / 0.45, 0.0, 1.0))
 
 
 def ekstrak_fitur_wajah(frame, landmarks):
@@ -384,6 +395,9 @@ def ekstrak_fitur_wajah(frame, landmarks):
 
     mata_kiri_luar, mata_kiri_dalam = pt(33), pt(133)
     mata_kanan_dalam, mata_kanan_luar = pt(362), pt(263)
+    mata_kiri_atas, mata_kiri_bawah = pt(159), pt(145)
+    mata_kanan_atas, mata_kanan_bawah = pt(386), pt(374)
+
     pusat_mata = (
         mata_kiri_luar + mata_kiri_dalam + mata_kanan_dalam + mata_kanan_luar
     ) / 4.0
@@ -393,31 +407,52 @@ def ekstrak_fitur_wajah(frame, landmarks):
 
     tinggi_dahi = float(np.linalg.norm(pusat_mata - p_dahi))
     tinggi_bawah = float(np.linalg.norm(p_dagu - pusat_mata))
-    lebar_mata_rata2 = 0.5 * (
-        float(np.linalg.norm(mata_kiri_dalam - mata_kiri_luar))
-        + float(np.linalg.norm(mata_kanan_luar - mata_kanan_dalam))
-    )
+
+    lebar_mata_kiri = max(1.0, float(np.linalg.norm(mata_kiri_dalam - mata_kiri_luar)))
+    lebar_mata_kanan = max(1.0, float(np.linalg.norm(mata_kanan_luar - mata_kanan_dalam)))
+    lebar_mata_rata2 = 0.5 * (lebar_mata_kiri + lebar_mata_kanan)
+
+    bukaan_kiri = float(np.linalg.norm(mata_kiri_bawah - mata_kiri_atas)) / lebar_mata_kiri
+    bukaan_kanan = float(np.linalg.norm(mata_kanan_bawah - mata_kanan_atas)) / lebar_mata_kanan
+    rasio_bukaan_mata = 0.5 * (bukaan_kiri + bukaan_kanan)
 
     rasio_bulat = lebar_pipi / tinggi_wajah
     rasio_dahi = tinggi_dahi / max(1.0, (tinggi_dahi + tinggi_bawah))
     rasio_mata = lebar_mata_rata2 / lebar_pipi
 
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    titik_tengah_dahi = 0.5 * (p_dahi + pusat_mata)
-    roi_ukuran = lebar_pipi * 0.14
+    tengah_dahi = 0.5 * (p_dahi + pusat_mata)
 
-    kerutan_dahi = hitung_tekstur_kulit(
-        gray, titik_tengah_dahi[0], titik_tengah_dahi[1], roi_ukuran * 1.2
+    k_dahi = hitung_kedalaman_kerutan(
+        gray, tengah_dahi[0], tengah_dahi[1], lebar_pipi * 0.24, tinggi_dahi * 0.24
     )
-    kerutan_mata_kiri = hitung_tekstur_kulit(
-        gray, mata_kiri_luar[0] - roi_ukuran * 0.6, mata_kiri_luar[1], roi_ukuran * 0.85
+    k_sudut_kiri = hitung_kedalaman_kerutan(
+        gray, mata_kiri_luar[0] - lebar_pipi * 0.07, mata_kiri_luar[1], lebar_pipi * 0.08, lebar_pipi * 0.08
     )
-    kerutan_mata_kanan = hitung_tekstur_kulit(
-        gray, mata_kanan_luar[0] + roi_ukuran * 0.6, mata_kanan_luar[1], roi_ukuran * 0.85
+    k_sudut_kanan = hitung_kedalaman_kerutan(
+        gray, mata_kanan_luar[0] + lebar_pipi * 0.07, mata_kanan_luar[1], lebar_pipi * 0.08, lebar_pipi * 0.08
     )
+    bawah_kiri = pt(111)
+    bawah_kanan = pt(340)
+    k_bawah_mata = 0.5 * (
+        hitung_kedalaman_kerutan(gray, bawah_kiri[0], bawah_kiri[1], lebar_pipi * 0.09, lebar_pipi * 0.06)
+        + hitung_kedalaman_kerutan(gray, bawah_kanan[0], bawah_kanan[1], lebar_pipi * 0.09, lebar_pipi * 0.06)
+    )
+    naso_kiri = pt(205)
+    naso_kanan = pt(425)
+    k_nasolabial = 0.5 * (
+        hitung_kedalaman_kerutan(gray, naso_kiri[0], naso_kiri[1], lebar_pipi * 0.09, lebar_pipi * 0.10)
+        + hitung_kedalaman_kerutan(gray, naso_kanan[0], naso_kanan[1], lebar_pipi * 0.09, lebar_pipi * 0.10)
+    )
+
     skor_kerutan = (
-        0.50 * kerutan_dahi + 0.25 * kerutan_mata_kiri + 0.25 * kerutan_mata_kanan
+        0.30 * k_dahi
+        + 0.25 * (0.5 * (k_sudut_kiri + k_sudut_kanan))
+        + 0.20 * k_bawah_mata
+        + 0.25 * k_nasolabial
     )
+
+    skor_uban = hitung_indeks_uban(frame, p_dahi, lebar_pipi, tinggi_wajah)
 
     xs = [lm.x * w for lm in landmarks]
     ys = [lm.y * h for lm in landmarks]
@@ -427,7 +462,9 @@ def ekstrak_fitur_wajah(frame, landmarks):
         "rasio_bulat": rasio_bulat,
         "rasio_dahi": rasio_dahi,
         "rasio_mata": rasio_mata,
+        "rasio_bukaan_mata": rasio_bukaan_mata,
         "skor_kerutan": skor_kerutan,
+        "skor_uban": skor_uban,
         "bbox": bbox,
         "titik_ukur": {
             "dahi": tuple(p_dahi.astype(int)),
@@ -439,22 +476,26 @@ def ekstrak_fitur_wajah(frame, landmarks):
     }
 
 
-def klasifikasi_usia_wajah(fitur):
+def klasifikasi_usia_wajah(fitur, batas_lansia=0.44):
     skor_bulat = float(np.clip((0.93 - fitur["rasio_bulat"]) / (0.93 - 0.74), 0.0, 1.0))
     skor_dahi = float(np.clip((0.44 - fitur["rasio_dahi"]) / (0.44 - 0.34), 0.0, 1.0))
     skor_mata = float(np.clip((0.225 - fitur["rasio_mata"]) / (0.225 - 0.175), 0.0, 1.0))
 
     indeks_dewasa = 0.45 * skor_bulat + 0.35 * skor_dahi + 0.20 * skor_mata
-    kerutan = fitur["skor_kerutan"]
 
-    if indeks_dewasa >= 0.48 and kerutan >= 1.35:
+    norm_kerutan = float(np.clip((fitur["skor_kerutan"] - 12.0) / (23.0 - 12.0), 0.0, 1.0))
+    norm_mata_sipit = float(np.clip((0.275 - fitur["rasio_bukaan_mata"]) / (0.275 - 0.17), 0.0, 1.0))
+    skor_lansia = 0.65 * norm_kerutan + 0.20 * norm_mata_sipit + 0.15 * fitur["skor_uban"]
+
+    if indeks_dewasa >= 0.30 and (skor_lansia >= batas_lansia or fitur["skor_kerutan"] >= 19.5):
         return {
             "kategori": "Orang Tua",
             "suara": "Ini orang tua",
             "warna": (180, 105, 255),
-            "indeks": indeks_dewasa,
+            "indeks": skor_lansia,
         }
-    if indeks_dewasa < 0.26:
+
+    if indeks_dewasa < 0.27:
         return {
             "kategori": "Bayi / Balita",
             "suara": "Ini bayi atau balita",
@@ -468,7 +509,7 @@ def klasifikasi_usia_wajah(fitur):
             "warna": (80, 220, 100),
             "indeks": indeks_dewasa,
         }
-    if indeks_dewasa < 0.73:
+    if indeks_dewasa < 0.72:
         return {
             "kategori": "Remaja",
             "suara": "Ini remaja",
@@ -559,6 +600,13 @@ if is_mode_wajah:
         "Pindai sampel wajah secara terpisah: **Bayi/Balita**, **Anak-anak**, "
         "**Remaja**, **Dewasa**, atau **Orang Tua**."
     )
+    batas_lansia = st.slider(
+        "Ambang Sensitivitas Deteksi Orang Tua (turunkan jika foto lansia agak buram/halus):",
+        min_value=0.25,
+        max_value=0.65,
+        value=0.44,
+        step=0.02,
+    )
 else:
     st.caption(
         "Pindai sampel barang secara terpisah (beri jarak ~30–40 cm agar tepi benda terlihat utuh): "
@@ -566,12 +614,16 @@ else:
         "atau **Kelas/Kampus** (buku, keyboard, kalkulator, laptop, mouse, gunting)."
     )
 
-tab_kamera, tab_galeri = st.tabs(["📸 Scan Kamera Langsung", "🖼️ Unggah dari Galeri"])
+mirror_foto = st.checkbox("🪞 Balik Gambar (Mirror Horizontal)", value=False)
+
+tab_kamera, tab_galeri = st.tabs(
+    ["📸 Scan Kamera Langsung", "📷 Kamera Belakang / 🖼️ Galeri"]
+)
 
 sumber_gambar = None
 with tab_kamera:
     foto_kamera = st.camera_input(
-        "Arahkan kamera ke wajah atau benda dengan jarak ~30–40 cm, lalu ambil foto",
+        "Di HP: ketuk ikon tukar kamera di pojok pratinjau untuk beralih ke kamera belakang",
         key=f"cam_{is_mode_wajah}",
     )
     if foto_kamera is not None:
@@ -579,7 +631,7 @@ with tab_kamera:
 
 with tab_galeri:
     foto_upload = st.file_uploader(
-        "Pilih foto nyata dari galeri (JPG, JPEG, PNG, atau WEBP)",
+        "Tekan Browse files untuk membuka kamera belakang HP secara langsung atau memilih foto dari galeri",
         type=["jpg", "jpeg", "png", "webp"],
         key=f"up_{is_mode_wajah}",
     )
@@ -589,6 +641,9 @@ with tab_galeri:
 if sumber_gambar is not None:
     data_bytes = np.asarray(bytearray(sumber_gambar.read()), dtype=np.uint8)
     frame = cv2.imdecode(data_bytes, cv2.IMREAD_COLOR)
+
+    if frame is not None and mirror_foto:
+        frame = cv2.flip(frame, 1)
 
     if frame is None:
         st.error("Gambar tidak dapat dibaca. Coba gunakan file foto lain.")
@@ -609,7 +664,7 @@ if sumber_gambar is not None:
                 detail_wajah = []
                 for idx, lm in enumerate(hasil.face_landmarks, start=1):
                     fitur = ekstrak_fitur_wajah(frame, lm)
-                    kelas = klasifikasi_usia_wajah(fitur)
+                    kelas = klasifikasi_usia_wajah(fitur, batas_lansia=batas_lansia)
                     gambar_hasil_wajah(frame, fitur, kelas)
                     daftar_suara.append(kelas["suara"])
                     detail_wajah.append((idx, kelas, fitur))
@@ -626,11 +681,14 @@ if sumber_gambar is not None:
 
                 for idx, kelas, fitur in detail_wajah:
                     with st.expander(f"Rincian Fitur — Wajah {idx} ({kelas['kategori']})"):
-                        c1, c2, c3, c4 = st.columns(4)
+                        c1, c2, c3 = st.columns(3)
                         c1.metric("Rasio Bulat Pipi", f"{fitur['rasio_bulat']:.2f}")
                         c2.metric("Rasio Dahi", f"{fitur['rasio_dahi']:.2f}")
-                        c3.metric("Rasio Mata", f"{fitur['rasio_mata']:.2f}")
-                        c4.metric("Skor Kerutan", f"{fitur['skor_kerutan']:.2f}")
+                        c3.metric("Bukaan Mata", f"{fitur['rasio_bukaan_mata']:.2f}")
+                        c4, c5, c6 = st.columns(3)
+                        c4.metric("Skor Kerutan", f"{fitur['skor_kerutan']:.1f}")
+                        c5.metric("Indeks Uban", f"{fitur['skor_uban']:.2f}")
+                        c6.metric("Rasio Lebar Mata", f"{fitur['rasio_mata']:.2f}")
 
                 ok, buf_jpg = cv2.imencode(".jpg", frame)
                 if ok:
