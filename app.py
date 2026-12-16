@@ -1,3 +1,4 @@
+from collections import Counter
 import json
 import os
 import urllib.request
@@ -87,52 +88,113 @@ def muat_detektor_barang():
         options = ObjectDetectorOptions(
             base_options=BaseOptions(model_asset_buffer=model_bytes),
             running_mode=VisionRunningMode.IMAGE,
-            score_threshold=0.22,
-            max_results=6,
-            category_denylist=["person"],
+            score_threshold=0.20,
+            max_results=25,
         )
         return ("mediapipe", ObjectDetector.create_from_options(options))
 
 
-# ---------- 2. Pemetaan Barang & Pengenalan Cermin / Kalkulator ----------
+# ---------- 2. Kamus Lengkap 80 Objek COCO + Cermin & Kalkulator ----------
+WARNA_KATEGORI = {
+    "Perlengkapan di Rumah": (255, 175, 65),
+    "Perlengkapan di Tas": (85, 215, 115),
+    "Perlengkapan di Kelas/Kampus": (90, 145, 255),
+    "Makanan & Buah": (80, 195, 255),
+    "Kendaraan & Fasilitas": (235, 155, 95),
+    "Hewan & Manusia": (205, 130, 255),
+    "Olahraga & Mainan": (110, 225, 215),
+}
+
 KAMUS_BARANG = {
-    "chair": ("Kursi", "Perlengkapan di Rumah", (255, 175, 65)),
-    "couch": ("Sofa", "Perlengkapan di Rumah", (255, 175, 65)),
-    "bed": ("Tempat Tidur", "Perlengkapan di Rumah", (255, 175, 65)),
-    "dining table": ("Meja Makan", "Perlengkapan di Rumah", (255, 175, 65)),
-    "tv": ("Televisi", "Perlengkapan di Rumah", (255, 175, 65)),
-    "refrigerator": ("Kulkas", "Perlengkapan di Rumah", (255, 175, 65)),
-    "microwave": ("Microwave", "Perlengkapan di Rumah", (255, 175, 65)),
-    "oven": ("Oven", "Perlengkapan di Rumah", (255, 175, 65)),
-    "toaster": ("Pemanggang Roti", "Perlengkapan di Rumah", (255, 175, 65)),
-    "sink": ("Wastafel", "Perlengkapan di Rumah", (255, 175, 65)),
-    "clock": ("Jam Dinding", "Perlengkapan di Rumah", (255, 175, 65)),
-    "vase": ("Vas Bunga", "Perlengkapan di Rumah", (255, 175, 65)),
-    "potted plant": ("Tanaman Hias", "Perlengkapan di Rumah", (255, 175, 65)),
-    "cup": ("Cangkir / Gelas", "Perlengkapan di Rumah", (255, 175, 65)),
-    "wine glass": ("Gelas Kaca", "Perlengkapan di Rumah", (255, 175, 65)),
-    "bowl": ("Mangkuk", "Perlengkapan di Rumah", (255, 175, 65)),
-    "fork": ("Garpu", "Perlengkapan di Rumah", (255, 175, 65)),
-    "knife": ("Pisau", "Perlengkapan di Rumah", (255, 175, 65)),
-    "spoon": ("Sendok", "Perlengkapan di Rumah", (255, 175, 65)),
-    "toothbrush": ("Sikat Gigi", "Perlengkapan di Rumah", (255, 175, 65)),
-    "hair drier": ("Pengering Rambut", "Perlengkapan di Rumah", (255, 175, 65)),
-    "teddy bear": ("Boneka", "Perlengkapan di Rumah", (255, 175, 65)),
-    "remote": ("Remot TV", "Perlengkapan di Rumah", (255, 175, 65)),
-    "cermin": ("Cermin", "Perlengkapan di Tas", (85, 215, 115)),
-    "backpack": ("Tas Ransel", "Perlengkapan di Tas", (85, 215, 115)),
-    "handbag": ("Tas Tangan", "Perlengkapan di Tas", (85, 215, 115)),
-    "suitcase": ("Koper", "Perlengkapan di Tas", (85, 215, 115)),
-    "bottle": ("Botol Minum", "Perlengkapan di Tas", (85, 215, 115)),
-    "cell phone": ("Handphone", "Perlengkapan di Tas", (85, 215, 115)),
-    "umbrella": ("Payung", "Perlengkapan di Tas", (85, 215, 115)),
-    "tie": ("Dasi", "Perlengkapan di Tas", (85, 215, 115)),
-    "laptop": ("Laptop", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
-    "book": ("Buku", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
-    "mouse": ("Mouse Komputer", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
-    "keyboard": ("Keyboard", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
-    "scissors": ("Gunting", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
-    "kalkulator": ("Kalkulator", "Perlengkapan di Kelas/Kampus", (90, 145, 255)),
+    # Perlengkapan di Rumah
+    "chair": ("Kursi", "Perlengkapan di Rumah"),
+    "couch": ("Sofa", "Perlengkapan di Rumah"),
+    "bed": ("Tempat Tidur", "Perlengkapan di Rumah"),
+    "dining table": ("Meja", "Perlengkapan di Rumah"),
+    "toilet": ("Toilet", "Perlengkapan di Rumah"),
+    "tv": ("Televisi / Monitor", "Perlengkapan di Rumah"),
+    "refrigerator": ("Kulkas", "Perlengkapan di Rumah"),
+    "microwave": ("Microwave", "Perlengkapan di Rumah"),
+    "oven": ("Oven", "Perlengkapan di Rumah"),
+    "toaster": ("Pemanggang Roti", "Perlengkapan di Rumah"),
+    "sink": ("Wastafel", "Perlengkapan di Rumah"),
+    "clock": ("Jam", "Perlengkapan di Rumah"),
+    "vase": ("Vas Bunga", "Perlengkapan di Rumah"),
+    "potted plant": ("Tanaman Hias", "Perlengkapan di Rumah"),
+    "cup": ("Cangkir / Gelas", "Perlengkapan di Rumah"),
+    "wine glass": ("Gelas Kaca", "Perlengkapan di Rumah"),
+    "bowl": ("Mangkuk", "Perlengkapan di Rumah"),
+    "fork": ("Garpu", "Perlengkapan di Rumah"),
+    "knife": ("Pisau", "Perlengkapan di Rumah"),
+    "spoon": ("Sendok", "Perlengkapan di Rumah"),
+    "toothbrush": ("Sikat Gigi", "Perlengkapan di Rumah"),
+    "hair drier": ("Pengering Rambut", "Perlengkapan di Rumah"),
+    "teddy bear": ("Boneka", "Perlengkapan di Rumah"),
+    "remote": ("Remot TV", "Perlengkapan di Rumah"),
+    # Perlengkapan di Tas
+    "cermin": ("Cermin", "Perlengkapan di Tas"),
+    "backpack": ("Tas Ransel", "Perlengkapan di Tas"),
+    "handbag": ("Tas Tangan", "Perlengkapan di Tas"),
+    "suitcase": ("Koper", "Perlengkapan di Tas"),
+    "bottle": ("Botol Minum", "Perlengkapan di Tas"),
+    "cell phone": ("Handphone", "Perlengkapan di Tas"),
+    "umbrella": ("Payung", "Perlengkapan di Tas"),
+    "tie": ("Dasi", "Perlengkapan di Tas"),
+    # Perlengkapan di Kelas / Kampus
+    "laptop": ("Laptop", "Perlengkapan di Kelas/Kampus"),
+    "book": ("Buku", "Perlengkapan di Kelas/Kampus"),
+    "mouse": ("Mouse Komputer", "Perlengkapan di Kelas/Kampus"),
+    "keyboard": ("Keyboard", "Perlengkapan di Kelas/Kampus"),
+    "scissors": ("Gunting", "Perlengkapan di Kelas/Kampus"),
+    "kalkulator": ("Kalkulator", "Perlengkapan di Kelas/Kampus"),
+    # Makanan & Buah
+    "banana": ("Pisang", "Makanan & Buah"),
+    "apple": ("Apel", "Makanan & Buah"),
+    "sandwich": ("Roti Lapis", "Makanan & Buah"),
+    "orange": ("Jeruk", "Makanan & Buah"),
+    "broccoli": ("Brokoli", "Makanan & Buah"),
+    "carrot": ("Wortel", "Makanan & Buah"),
+    "hot dog": ("Hot Dog", "Makanan & Buah"),
+    "pizza": ("Pizza", "Makanan & Buah"),
+    "donut": ("Donat", "Makanan & Buah"),
+    "cake": ("Kue", "Makanan & Buah"),
+    # Kendaraan & Fasilitas
+    "bicycle": ("Sepeda", "Kendaraan & Fasilitas"),
+    "car": ("Mobil", "Kendaraan & Fasilitas"),
+    "motorcycle": ("Sepeda Motor", "Kendaraan & Fasilitas"),
+    "airplane": ("Pesawat", "Kendaraan & Fasilitas"),
+    "bus": ("Bus", "Kendaraan & Fasilitas"),
+    "train": ("Kereta Api", "Kendaraan & Fasilitas"),
+    "truck": ("Truk", "Kendaraan & Fasilitas"),
+    "boat": ("Perahu", "Kendaraan & Fasilitas"),
+    "traffic light": ("Lampu Lalu Lintas", "Kendaraan & Fasilitas"),
+    "fire hydrant": ("Hidran Pemadam", "Kendaraan & Fasilitas"),
+    "stop sign": ("Rambu Stop", "Kendaraan & Fasilitas"),
+    "parking meter": ("Meteran Parkir", "Kendaraan & Fasilitas"),
+    "bench": ("Bangku", "Kendaraan & Fasilitas"),
+    # Hewan & Manusia
+    "person": ("Orang", "Hewan & Manusia"),
+    "bird": ("Burung", "Hewan & Manusia"),
+    "cat": ("Kucing", "Hewan & Manusia"),
+    "dog": ("Anjing", "Hewan & Manusia"),
+    "horse": ("Kuda", "Hewan & Manusia"),
+    "sheep": ("Domba", "Hewan & Manusia"),
+    "cow": ("Sapi", "Hewan & Manusia"),
+    "elephant": ("Gajah", "Hewan & Manusia"),
+    "bear": ("Beruang", "Hewan & Manusia"),
+    "zebra": ("Zebra", "Hewan & Manusia"),
+    "giraffe": ("Jerapah", "Hewan & Manusia"),
+    # Olahraga & Mainan
+    "frisbee": ("Piringan Frisbee", "Olahraga & Mainan"),
+    "skis": ("Papan Ski", "Olahraga & Mainan"),
+    "snowboard": ("Papan Seluncur Salju", "Olahraga & Mainan"),
+    "sports ball": ("Bola", "Olahraga & Mainan"),
+    "kite": ("Layang-layang", "Olahraga & Mainan"),
+    "baseball bat": ("Tongkat Bisbol", "Olahraga & Mainan"),
+    "baseball glove": ("Sarung Tangan Bisbol", "Olahraga & Mainan"),
+    "skateboard": ("Papan Seluncur", "Olahraga & Mainan"),
+    "surfboard": ("Papan Selancar", "Olahraga & Mainan"),
+    "tennis racket": ("Raket Tenis", "Olahraga & Mainan"),
 }
 
 
@@ -144,7 +206,7 @@ def tingkatkan_kontras(bgr):
     return cv2.cvtColor(cv2.merge((l_eq, a, b)), cv2.COLOR_LAB2BGR)
 
 
-def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
+def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22, abaikan_orang=True):
     orig_h, orig_w = gambar_bgr.shape[:2]
     target = 640
     scale = min(target / orig_w, target / orig_h)
@@ -167,7 +229,11 @@ def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
     class_ids = np.argmax(scores_matrix, axis=1)
     max_scores = scores_matrix[np.arange(len(preds)), class_ids]
 
-    mask = (max_scores >= conf_thresh) & (class_ids != 0)
+    if abaikan_orang:
+        mask = (max_scores >= conf_thresh) & (class_ids != 0)
+    else:
+        mask = max_scores >= conf_thresh
+
     preds_f = preds[mask]
     class_ids_f = class_ids[mask]
     scores_f = max_scores[mask]
@@ -204,6 +270,29 @@ def jalankan_yolo_sekali(net, gambar_bgr, conf_thresh=0.22):
             "bbox": boxes_xyxy[int(i)],
         })
     return hasil
+
+
+def gabung_deteksi_nms(semua_det, conf_thresh=0.20, iou_thresh=0.45):
+    """Menghilangkan kotak duplikat per jenis objek setelah pemindaian berlapis."""
+    if not semua_det:
+        return []
+
+    per_kelas = {}
+    for d in semua_det:
+        per_kelas.setdefault(d["label_en"], []).append(d)
+
+    hasil_bersih = []
+    for label_en, items in per_kelas.items():
+        boxes = [[x1, y1, x2 - x1, y2 - y1] for (x1, y1, x2, y2) in (it["bbox"] for it in items)]
+        scores = [it["skor"] for it in items]
+        idxs = cv2.dnn.NMSBoxes(boxes, scores, conf_thresh, iou_thresh)
+        if len(idxs) > 0:
+            for i in np.array(idxs).flatten():
+                hasil_bersih.append(items[int(i)])
+
+    # Urutkan dari kiri atas ke kanan bawah agar penomoran rapi
+    hasil_bersih.sort(key=lambda d: (d["bbox"][1] // 80, d["bbox"][0]))
+    return hasil_bersih
 
 
 def hitung_tombol_grid(roi_bgr):
@@ -268,17 +357,56 @@ def analisis_khusus_benda(frame, det, face_detector):
     return label_en
 
 
-def deteksi_semua_barang(frame, detector_info, face_detector):
+def deteksi_semua_barang(
+    frame,
+    detector_info,
+    face_detector,
+    mode_banyak_objek=False,
+    conf_thresh=0.22,
+    sertakan_orang=False,
+):
+    """Deteksi benda tunggal maupun multi-objek berlapis (full frame + 4 kuadran)."""
     tipe, model = detector_info
     frame_tajam = tingkatkan_kontras(frame)
     h, w = frame.shape[:2]
 
     if tipe == "yolo":
-        dets = jalankan_yolo_sekali(model, frame_tajam, conf_thresh=0.22)
-        if not dets:
+        dets = jalankan_yolo_sekali(
+            model, frame_tajam, conf_thresh=conf_thresh, abaikan_orang=not sertakan_orang
+        )
+
+        if mode_banyak_objek:
+            # Pindai juga 4 kuadran yang saling tumpang tindih agar benda kecil ikut terbaca
+            kandidat = list(dets)
+            kw, kh = int(w * 0.56), int(h * 0.56)
+            posisi_kuadran = [
+                (0, 0),
+                (w - kw, 0),
+                (0, h - kh),
+                (w - kw, h - kh),
+            ]
+            for ox, oy in posisi_kuadran:
+                potongan = frame_tajam[oy : oy + kh, ox : ox + kw]
+                sub_dets = jalankan_yolo_sekali(
+                    model,
+                    potongan,
+                    conf_thresh=max(0.16, conf_thresh - 0.03),
+                    abaikan_orang=not sertakan_orang,
+                )
+                for d in sub_dets:
+                    bx1, by1, bx2, by2 = d["bbox"]
+                    kandidat.append({
+                        "label_en": d["label_en"],
+                        "skor": d["skor"],
+                        "bbox": (bx1 + ox, by1 + oy, bx2 + ox, by2 + oy),
+                    })
+            dets = gabung_deteksi_nms(kandidat, conf_thresh=max(0.16, conf_thresh - 0.03))
+        elif not dets:
             x_off, y_off = int(w * 0.175), int(h * 0.175)
             crop = frame_tajam[y_off : h - y_off, x_off : w - x_off]
-            dets_crop = jalankan_yolo_sekali(model, crop, conf_thresh=0.18)
+            dets_crop = jalankan_yolo_sekali(
+                model, crop, conf_thresh=0.18, abaikan_orang=not sertakan_orang
+            )
             for d in dets_crop:
                 bx1, by1, bx2, by2 = d["bbox"]
                 d["bbox"] = (bx1 + x_off, by1 + y_off, bx2 + x_off, by2 + y_off)
@@ -289,9 +417,12 @@ def deteksi_semua_barang(frame, detector_info, face_detector):
         res = model.detect(mp_img)
         dets = []
         for d in res.detections:
+            kat_en = d.categories[0].category_name.lower()
+            if not sertakan_orang and kat_en == "person":
+                continue
             bb = d.bounding_box
             dets.append({
-                "label_en": d.categories[0].category_name.lower(),
+                "label_en": kat_en,
                 "skor": float(d.categories[0].score),
                 "bbox": (
                     max(0, int(bb.origin_x)),
@@ -301,42 +432,64 @@ def deteksi_semua_barang(frame, detector_info, face_detector):
                 ),
             })
 
-    daftar_suara = []
     ringkasan = []
-
-    for det in dets:
+    for idx, det in enumerate(dets, start=1):
         kat_final = analisis_khusus_benda(frame, det, face_detector)
         skor = det["skor"]
         x1, y1, x2, y2 = det["bbox"]
 
         if kat_final in KAMUS_BARANG:
-            nama_id, lokasi, warna = KAMUS_BARANG[kat_final]
+            nama_id, lokasi = KAMUS_BARANG[kat_final]
         else:
             nama_id = kat_final.title()
             lokasi = "Barang Umum"
-            warna = (0, 215, 255)
 
+        warna = WARNA_KATEGORI.get(lokasi, (0, 215, 255))
         cv2.rectangle(frame, (x1, y1), (x2, y2), warna, 3)
-        label = f"{nama_id} - {lokasi} ({skor * 100:.0f}%)"
-        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
-        y_label = max(th + 14, y1)
-        cv2.rectangle(frame, (x1, y_label - th - 12), (x1 + tw + 14, y_label), warna, -1)
+
+        if mode_banyak_objek:
+            label = f"#{idx} {nama_id} ({skor * 100:.0f}%)"
+            skala_font = 0.62
+        else:
+            label = f"{nama_id} - {lokasi} ({skor * 100:.0f}%)"
+            skala_font = 0.70
+
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, skala_font, 2)
+        y_label = max(th + 12, y1)
+        cv2.rectangle(frame, (x1, y_label - th - 10), (x1 + tw + 12, y_label), warna, -1)
         cv2.putText(
             frame,
             label,
-            (x1 + 7, y_label - 6),
+            (x1 + 6, y_label - 5),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.7,
+            skala_font,
             (20, 20, 20),
             2,
             cv2.LINE_AA,
         )
 
-        lokasi_suara = lokasi.replace("/", " atau ").lower()
-        daftar_suara.append(f"Ini {lokasi_suara}, {nama_id}")
-        ringkasan.append((nama_id, lokasi, skor))
+        ringkasan.append((idx, nama_id, lokasi, skor))
 
-    return daftar_suara, ringkasan
+    if not ringkasan:
+        return "", []
+
+    if mode_banyak_objek:
+        hitungan = Counter(item[1] for item in ringkasan)
+        daftar_hitung = [f"{jml} {nama}" for nama, jml in hitungan.items()]
+        kalimat_suara = (
+            f"Terdeteksi {len(ringkasan)} objek: "
+            + ", ".join(daftar_hitung).replace("/", " atau ")
+        )
+    else:
+        kalimat_unik = list(
+            dict.fromkeys(
+                f"Ini {lokasi.replace('/', ' atau ').lower()}, {nama}"
+                for _, nama, lokasi, _ in ringkasan
+            )
+        )
+        kalimat_suara = ". ".join(kalimat_unik)
+
+    return kalimat_suara, ringkasan
 
 
 # ---------- 3. Fungsi Ekstraksi Fitur & Klasifikasi 5 Kategori Usia Wajah ----------
@@ -588,14 +741,14 @@ mode = st.radio(
     "Pilih Mode Deteksi:",
     [
         "🧑 Deteksi Kategori Usia Wajah (Bayi, Anak, Remaja, Dewasa, Orang Tua)",
-        "🎒 Deteksi Kategori Barang (Rumah, Tas, Kelas/Kampus)",
+        "🎒 Deteksi Kategori Barang (1 Sampel Tugas: Rumah, Tas, Kelas/Kampus)",
+        "🔍 Deteksi Banyak Objek Sekaligus (Multi-Objek dalam 1 Foto)",
     ],
     horizontal=False,
 )
 
-is_mode_wajah = mode.startswith("🧑")
-
-if is_mode_wajah:
+if mode.startswith("🧑"):
+    mode_aktif = "wajah"
     st.caption(
         "Pindai sampel wajah secara terpisah: **Bayi/Balita**, **Anak-anak**, "
         "**Remaja**, **Dewasa**, atau **Orang Tua**."
@@ -607,12 +760,30 @@ if is_mode_wajah:
         value=0.44,
         step=0.02,
     )
-else:
+elif mode.startswith("🎒"):
+    mode_aktif = "barang_tunggal"
     st.caption(
         "Pindai sampel barang secara terpisah (beri jarak ~30–40 cm agar tepi benda terlihat utuh): "
         "**Rumah** (cangkir/gelas, jam, kursi, remot), **Tas** (botol minum, HP, tas, cermin), "
         "atau **Kelas/Kampus** (buku, keyboard, kalkulator, laptop, mouse, gunting)."
     )
+else:
+    mode_aktif = "banyak_objek"
+    st.caption(
+        "Unggah atau potret **1 foto yang berisi banyak benda sekaligus** (misalnya isi tas, "
+        "meja belajar, meja makan, atau kamar) untuk mengenali semua objek di dalamnya."
+    )
+    col_opt1, col_opt2 = st.columns(2)
+    with col_opt1:
+        conf_multi = st.slider(
+            "Kepekaan Deteksi (turunkan untuk objek kecil):",
+            min_value=0.14,
+            max_value=0.45,
+            value=0.22,
+            step=0.02,
+        )
+    with col_opt2:
+        sertakan_orang = st.checkbox("Sertakan deteksi Orang (Person)", value=False)
 
 mirror_foto = st.checkbox("🪞 Balik Gambar (Mirror Horizontal)", value=False)
 
@@ -624,16 +795,16 @@ sumber_gambar = None
 with tab_kamera:
     foto_kamera = st.camera_input(
         "Di HP: ketuk ikon tukar kamera di pojok pratinjau untuk beralih ke kamera belakang",
-        key=f"cam_{is_mode_wajah}",
+        key=f"cam_{mode_aktif}",
     )
     if foto_kamera is not None:
         sumber_gambar = foto_kamera
 
 with tab_galeri:
     foto_upload = st.file_uploader(
-        "Tekan Browse files untuk membuka kamera belakang HP secara langsung atau memilih foto dari galeri",
+        "Tekan Browse files untuk memilih foto dari galeri atau membuka kamera belakang HP",
         type=["jpg", "jpeg", "png", "webp"],
-        key=f"up_{is_mode_wajah}",
+        key=f"up_{mode_aktif}",
     )
     if foto_upload is not None:
         sumber_gambar = foto_upload
@@ -650,7 +821,7 @@ if sumber_gambar is not None:
     else:
         face_detector = muat_detektor_wajah()
 
-        if is_mode_wajah:
+        if mode_aktif == "wajah":
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
             hasil = face_detector.detect(mp_image)
@@ -700,37 +871,59 @@ if sumber_gambar is not None:
                     )
 
         else:
+            is_multi = mode_aktif == "banyak_objek"
             detector_barang = muat_detektor_barang()
-            daftar_suara, ringkasan = deteksi_semua_barang(
-                frame, detector_barang, face_detector
+            kalimat_suara, ringkasan = deteksi_semua_barang(
+                frame,
+                detector_barang,
+                face_detector,
+                mode_banyak_objek=is_multi,
+                conf_thresh=conf_multi if is_multi else 0.22,
+                sertakan_orang=sertakan_orang if is_multi else False,
             )
 
             if not ringkasan:
                 st.warning(
-                    "Barang belum terdeteksi. Mundurkan benda sekitar 30–40 cm agar bentuk utuhnya "
-                    "terlihat jelas dengan latar yang kontras."
+                    "Objek belum terdeteksi. Pastikan foto memiliki pencahayaan cukup atau "
+                    "turunkan sedikit pengatur kepekaan deteksi."
                 )
-                pemutar_suara_browser("Barang tidak terdeteksi")
+                pemutar_suara_browser("Objek tidak terdeteksi")
                 st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), use_container_width=True)
             else:
-                kalimat_suara = ". ".join(dict.fromkeys(daftar_suara))
-                st.success(f"Hasil Deteksi Barang: **{kalimat_suara}**")
+                st.success(f"**{kalimat_suara}**")
                 pemutar_suara_browser(kalimat_suara)
 
                 st.image(
                     cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
-                    caption="Hasil Deteksi Kategori Barang",
+                    caption=f"Hasil Deteksi ({len(ringkasan)} Objek Ditemukan)",
                     use_container_width=True,
                 )
 
-                for nama_id, lokasi, skor in ringkasan:
-                    st.info(f"**{nama_id}** → Kategori: **{lokasi}** (Keyakinan: {skor * 100:.0f}%)")
+                if is_multi:
+                    hitungan = Counter(nama for _, nama, _, _ in ringkasan)
+                    rekap_teks = " | ".join(
+                        f"**{nama}**: {jml}x" for nama, jml in hitungan.items()
+                    )
+                    st.markdown(f"**Ringkasan Jumlah Objek:** {rekap_teks}")
+
+                    with st.expander("📋 Daftar Lengkap Setiap Objek yang Terdeteksi", expanded=True):
+                        for idx, nama_id, lokasi, skor in ringkasan:
+                            st.write(
+                                f"**#{idx}** — **{nama_id}** *(Kategori: {lokasi}, Keyakinan: {skor * 100:.0f}%)*"
+                            )
+                else:
+                    for _, nama_id, lokasi, skor in ringkasan:
+                        st.info(
+                            f"**{nama_id}** → Kategori: **{lokasi}** (Keyakinan: {skor * 100:.0f}%)"
+                        )
 
                 ok, buf_jpg = cv2.imencode(".jpg", frame)
                 if ok:
                     st.download_button(
-                        label="⬇️ Unduh Foto Hasil Deteksi Barang",
+                        label="⬇️ Unduh Foto Hasil Deteksi Objek",
                         data=buf_jpg.tobytes(),
-                        file_name="hasil_deteksi_barang.jpg",
+                        file_name="hasil_deteksi_banyak_objek.jpg"
+                        if is_multi
+                        else "hasil_deteksi_barang.jpg",
                         mime="image/jpeg",
                     )
